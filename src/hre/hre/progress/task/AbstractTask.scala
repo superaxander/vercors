@@ -1,6 +1,6 @@
 package hre.progress.task
 
-import hre.perf.ResourceUsage
+import hre.perf.{Profile, ResourceUsage}
 import hre.progress.{Progress, ProgressLogicError, ProgressRender, TaskRegistry}
 import hre.util.Interrupt
 
@@ -61,7 +61,8 @@ abstract class AbstractTask {
 
       val usage = TaskRegistry.ownUsage()
       val delta = usage - startUsage.get - usageReported
-      TaskRegistry.reportUsage(delta, profilingTrail)
+      if (Profile.installed)
+        TaskRegistry.reportUsage(delta, profilingTrail)
       usageReported += delta
       usage
     }
