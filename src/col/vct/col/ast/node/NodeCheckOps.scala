@@ -46,7 +46,11 @@ trait NodeCheckOps[G] {
   def checkContextRecursor[T](
       context: CheckContext[G],
       f: (CheckContext[G], Node[G]) => T,
-  ): Seq[T] = subnodes.map(f(enterCheckContext(context), _))
+  ): Seq[T] = {
+    // Siblings enter the same immutable context. Do not construct it for leaves.
+    lazy val childContext = enterCheckContext(context)
+    subnodes.map(f(childContext, _))
+  }
 
   final def enterCheckContext(context: CheckContext[G]): CheckContext[G] =
     CheckContext(
