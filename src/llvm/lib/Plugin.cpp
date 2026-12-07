@@ -3,6 +3,7 @@
 #include "Passes/Function/FunctionBodyTransformer.h"
 #include "Passes/Function/FunctionContractDeclarer.h"
 #include "Passes/Function/FunctionDeclarer.h"
+#include "Passes/Function/FunctionInformationGetter.h"
 #include "Passes/Function/PallasFunctionContractDeclarerPass.h"
 #include "Passes/Function/PureAssigner.h"
 #include "Passes/Module/GlobalVariableDeclarer.h"
@@ -83,6 +84,9 @@ llvm::PassPluginLibraryInfo getPallasPluginInfo() {
                         return true;
                     } else if (Name == "pallas-transform-function-body") {
                         FPM.addPass(pallas::FunctionBodyTransformerPass());
+                        return true;
+                    } else if (Name == "pallas-get-info") {
+                        FPM.addPass(pallas::FunctionInformationGetterPass());
                         return true;
                     }
                     return false;

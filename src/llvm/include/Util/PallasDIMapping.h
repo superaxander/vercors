@@ -48,6 +48,8 @@ llvm::DIType *stripIgnored(llvm::DIType *type);
 
 llvm::DIType *getDITypeForValue(llvm::Value &value);
 
+llvm::DIVariable *getDIVariableForValue(llvm::Value &value);
+
 } // namespace pallas::utils
 
 #endif // PALLAS_DIMAPPING_H

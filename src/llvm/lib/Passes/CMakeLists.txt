@@ -4,6 +4,7 @@ add_library(Passes STATIC
     Function/FunctionBodyTransformer.cpp
     Function/FunctionContractDeclarer.cpp
     Function/FunctionDeclarer.cpp
+    Function/FunctionInformationGetter.cpp
     Function/PallasFunctionContractDeclarerPass.cpp
     Function/PureAssigner.cpp
     # Module/

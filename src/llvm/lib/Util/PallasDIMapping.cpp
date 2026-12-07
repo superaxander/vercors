@@ -234,4 +234,20 @@ llvm::DIType *getDITypeForValue(llvm::Value &value) {
     return ret;
 }
 
+llvm::DIVariable *getDIVariableForValue(llvm::Value &value) {
+    llvm::SmallVector<llvm::DbgVariableIntrinsic *, 1> dbgVars;
+    llvm::findDbgUsers(dbgVars, &value);
+    for (auto user : dbgVars) {
+        if (auto *val = llvm::dyn_cast<llvm::DbgValueInst>(user)) {
+            return val->getVariable();
+        } else if (auto *decl = llvm::dyn_cast<llvm::DbgDeclareInst>(user)) {
+            return decl->getVariable();
+        } else {
+            ErrorReporter::addWarning(SOURCE_LOC,
+                                      "Unsupported DbgVariableIntrinsic type");
+        }
+    }
+    return nullptr;
+}
+
 } // namespace pallas::utils
