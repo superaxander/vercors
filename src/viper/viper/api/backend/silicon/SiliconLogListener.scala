@@ -189,8 +189,10 @@ class SiliconMemberLogListener(
         task +: updateTaskStack(Nil, task, records, branches, finalAsserts)
       case (task +: tasks, Nil, Nil, finalAssert +: finalAsserts) =>
         if (
-          task.superTask == superTask &&
-          task == DataRecordTask(superTask, finalAssert)
+          task.superTask == superTask && (task match {
+            case existing: DataRecordTask => existing.record.id == finalAssert.id
+            case _ => false
+          })
         ) {
           task +: updateTaskStack(tasks, task, records, branches, finalAsserts)
         } else {
@@ -210,7 +212,11 @@ class SiliconMemberLogListener(
         task.start()
         task +: updateTaskStack(Nil, task, Nil, branches, finalAsserts)
       case (task +: tasks, Nil, branch +: branches, _) =>
-        if (task == BranchRecordTask(superTask, branch)) {
+        if (task match {
+          case existing: BranchRecordTask =>
+            existing.superTask == superTask && existing.cond == branch
+          case _ => false
+        }) {
           task +: updateTaskStack(tasks, task, Nil, branches, finalAsserts)
         } else {
           tasks.reverse.foreach(_.end())
@@ -224,8 +230,10 @@ class SiliconMemberLogListener(
         task +: updateTaskStack(Nil, task, records, branches, finalAsserts)
       case (task +: tasks, record +: records, _, _) =>
         if (
-          task.superTask == superTask &&
-          task == DataRecordTask(superTask, record)
+          task.superTask == superTask && (task match {
+            case existing: DataRecordTask => existing.record.id == record.id
+            case _ => false
+          })
         ) {
           task +: updateTaskStack(tasks, task, records, branches, finalAsserts)
         } else {
