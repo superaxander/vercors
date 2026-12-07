@@ -47,9 +47,14 @@ trait NodeCheckOps[G] {
       context: CheckContext[G],
       f: (CheckContext[G], Node[G]) => T,
   ): Seq[T] = {
-    // Siblings enter the same immutable context. Do not construct it for leaves.
-    lazy val childContext = enterCheckContext(context)
-    subnodes.map(f(childContext, _))
+    if (context.inResolution) {
+      // Resolution mutates nodes, so preserve fresh lazy scope scans per child.
+      subnodes.map(f(enterCheckContext(context), _))
+    } else {
+      // Siblings enter the same context. Do not construct it for leaves.
+      lazy val childContext = enterCheckContext(context)
+      subnodes.map(f(childContext, _))
+    }
   }
 
   final def enterCheckContext(context: CheckContext[G]): CheckContext[G] =
