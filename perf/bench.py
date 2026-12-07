@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import signal
 import subprocess
 import sys
 import threading
@@ -45,14 +46,22 @@ def memory_tree(root):
     return sum(processes[pid][1] for pid in descendants if pid in processes)
 
 
-def run(cmd, env, log, timeout):
+def run(cmd, env, log, timeout, memory_limit):
     peak = [0]
+    memory_killed = [False]
     start = time.monotonic()
     with log.open('w') as output:
         p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         def sample():
             while p.poll() is None:
                 peak[0] = max(peak[0], memory_tree(p.pid))
+                if memory_limit and peak[0] > memory_limit:
+                    memory_killed[0] = True
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    break
                 time.sleep(.05)
         t = threading.Thread(target=sample, daemon=True)
         t.start()
@@ -60,31 +69,42 @@ def run(cmd, env, log, timeout):
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            import signal
             timed_out = True
-            os.killpg(p.pid, signal.SIGKILL)
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             p.wait()
         t.join()
     return {'command': cmd, 'seconds': round(time.monotonic() - start, 3),
             'peak_tree_rss_bytes': peak[0], 'exit_code': p.returncode,
-            'timeout': timed_out, 'log': str(log.relative_to(ROOT))}
+            'timeout': timed_out, 'memory_limit_bytes': memory_limit,
+            'memory_limit_exceeded': memory_killed[0], 'log': str(log.relative_to(ROOT))}
 
 
 def jfr_summary(file):
-    data = json.loads(subprocess.check_output(['jfr', 'print', '--json', '--events', 'jdk.ExecutionSample', '--stack-depth', '64', str(file)]))
+    # Stream a depth-one text dump: a full JFR JSON dump can exceed gigabytes.
     counts = {}
     frames = {}
-    events = data['recording']['events']
-    for event in events:
-        stack = event['values'].get('stackTrace')
-        if not stack or not stack['frames']:
-            continue
-        m = stack['frames'][0]['method']
-        name = m['type']['name'].replace('/', '.') + '.' + m['name']
-        frames[name] = frames.get(name, 0) + 1
-        component = next((label for prefix, label in [('viper.silicon.', 'silicon'), ('vct.', 'vercors'), ('hre.', 'hre'), ('scala.', 'scala'), ('org.antlr.', 'antlr'), ('java.', 'java'), ('jdk.', 'java')] if name.startswith(prefix)), 'other')
-        counts[component] = counts.get(component, 0) + 1
-    return {'execution_samples': len(events), 'self_components': counts,
+    events = 0
+    first_frame = False
+    with subprocess.Popen(['jfr', 'print', '--events', 'jdk.ExecutionSample', '--stack-depth', '1', str(file)], stdout=subprocess.PIPE, text=True) as proc:
+        for line in proc.stdout:
+            if line.startswith('jdk.ExecutionSample {'):
+                events += 1
+            elif line.strip() == 'stackTrace = [':
+                first_frame = True
+            elif first_frame:
+                first_frame = False
+                name = line.strip().split('(', 1)[0]
+                if not name or name == ']':
+                    continue
+                frames[name] = frames.get(name, 0) + 1
+                component = next((label for prefix, label in [('viper.silicon.', 'silicon'), ('vct.', 'vercors'), ('hre.', 'hre'), ('scala.', 'scala'), ('org.antlr.', 'antlr'), ('java.', 'java'), ('jdk.', 'java')] if name.startswith(prefix)), 'other')
+                counts[component] = counts.get(component, 0) + 1
+        if proc.wait() != 0:
+            raise RuntimeError('jfr print failed')
+    return {'execution_samples': events, 'self_components': counts,
             'top_self_frames': dict(sorted(frames.items(), key=lambda x: -x[1])[:30])}
 
 
@@ -93,7 +113,8 @@ def main():
     parser.add_argument('--label', required=True)
     parser.add_argument('--repetitions', type=int, default=3)
     parser.add_argument('--jfr', action='store_true', help='profile full run (overhead affects timing)')
-    parser.add_argument('--timeout', type=int, default=1800)
+    parser.add_argument('--timeout', type=int, default=600)
+    parser.add_argument('--memory-limit-mib', type=int, default=3700, help='kill process group above sampled tree RSS; 0 disables')
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error('repetitions must be positive')
@@ -117,13 +138,13 @@ def main():
         if args.jfr:
             full_env['JAVA_TOOL_OPTIONS'] = f'-XX:StartFlightRecording=filename={jfr},settings=profile,dumponexit=true'
         base = ['bash', str(runner / 'vercors'), *FLAGS, str(INPUT)]
-        full = run(base, full_env, directory / 'full.log', args.timeout)
-        front = run(base + ['--skip-backend', '--backend-file-base', str(prefix)], env, directory / 'frontend.log', args.timeout)
+        full = run(base, full_env, directory / 'full.log', args.timeout, args.memory_limit_mib * 1048576)
+        front = run(base + ['--skip-backend', '--backend-file-base', str(prefix)], env, directory / 'frontend.log', args.timeout, args.memory_limit_mib * 1048576)
         files = sorted(directory.glob('program-*.vpr'))
         backs = []
-        if front['exit_code'] == 0:
+        if front['exit_code'] == 0 and full['exit_code'] == 0:
             for i, file in enumerate(files):
-                backs.append(run(['bash', str(runner / 'silicon'), '--logLevel', 'ERROR', '--z3Exe', str(ROOT / 'res/universal/deps/unix/z3/bin/z3'), str(file)], env, directory / f'backend-{i}.log', args.timeout))
+                backs.append(run(['bash', str(runner / 'silicon'), '--logLevel', 'ERROR', '--z3Exe', str(ROOT / 'res/universal/deps/unix/z3/bin/z3'), str(file)], env, directory / f'backend-{i}.log', args.timeout, args.memory_limit_mib * 1048576))
                 backs[-1]['verified'] = 'finished verification successfully' in (directory / f'backend-{i}.log').read_text(errors='replace')
         full_text = (directory / 'full.log').read_text(errors='replace')
         backend_texts = [(directory / f'backend-{i}.log').read_text(errors='replace') for i in range(len(backs))]
@@ -135,9 +156,12 @@ def main():
                   'jfr_enabled': args.jfr, 'full': full, 'frontend': front, 'backends': backs,
                   'verified': full['exit_code'] == 0 and 'Verification completed successfully.' in full_text,
                   'backend_logs': [s[-2000:] for s in backend_texts]}
-        if args.jfr and jfr.exists():
+        if args.jfr and jfr.exists() and jfr.stat().st_size:
             record['jfr_file'] = str(jfr.relative_to(ROOT))
-            record['jfr'] = jfr_summary(jfr)
+            try:
+                record['jfr'] = jfr_summary(jfr)
+            except (RuntimeError, OSError) as e:
+                record['jfr_error'] = str(e)
         RESULTS.parent.mkdir(parents=True, exist_ok=True)
         with RESULTS.open('a') as f:
             fcntl.flock(f, fcntl.LOCK_EX)
