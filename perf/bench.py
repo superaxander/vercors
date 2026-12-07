@@ -124,6 +124,7 @@ def main():
         if front['exit_code'] == 0:
             for i, file in enumerate(files):
                 backs.append(run(['bash', str(runner / 'silicon'), '--logLevel', 'ERROR', '--z3Exe', str(ROOT / 'res/universal/deps/unix/z3/bin/z3'), str(file)], env, directory / f'backend-{i}.log', args.timeout))
+                backs[-1]['verified'] = 'finished verification successfully' in (directory / f'backend-{i}.log').read_text(errors='replace')
         full_text = (directory / 'full.log').read_text(errors='replace')
         backend_texts = [(directory / f'backend-{i}.log').read_text(errors='replace') for i in range(len(backs))]
         record = {'schema': 1, 'id': ident, 'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -143,8 +144,8 @@ def main():
             f.write(json.dumps(record, sort_keys=True) + '\n')
             f.flush()
             os.fsync(f.fileno())
-        print(json.dumps({'id': ident, 'verified': record['verified'], 'full': full['seconds'], 'frontend': front['seconds'], 'backend': [b['seconds'] for b in backs]}, flush=True))
-        if not record['verified'] or front['exit_code'] != 0 or not backs or any(b['exit_code'] != 0 for b in backs):
+        print(json.dumps({'id': ident, 'verified': record['verified'], 'full': full['seconds'], 'frontend': front['seconds'], 'backend': [b['seconds'] for b in backs]}), flush=True)
+        if not record['verified'] or front['exit_code'] != 0 or not backs or any(b['exit_code'] != 0 or not b['verified'] for b in backs):
             sys.exit('Trial failed; see appended record and logs')
 
 if __name__ == '__main__':
