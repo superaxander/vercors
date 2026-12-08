@@ -17,6 +17,7 @@ jobs:
   Compile:
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout VerCors
         uses: actions/checkout@v7
@@ -61,6 +62,7 @@ jobs:
   ScalaTestWindowsBasic:
     needs: "Compile"
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout VerCors
         uses: actions/checkout@v7
@@ -79,7 +81,7 @@ jobs:
       - name: Run scalatest
         run: java -Xss128m -cp "out.jar;res/universal/deps;res/universal/res" org.scalatest.tools.Runner -o -u report -s vct.test.integration.examples.BasicExamplesSpec
       - name: Upload test reports
-        if: success() || failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-report-windows-latest
@@ -88,6 +90,7 @@ jobs:
   ScalaTestMacOsBasic:
     needs: "Compile"
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout VerCors
         uses: actions/checkout@v7
@@ -106,7 +109,7 @@ jobs:
       - name: Run scalatest
         run: java -Xss128m -cp out.jar:res/universal/deps:res/universal/res org.scalatest.tools.Runner -o -u report -s vct.test.integration.examples.BasicExamplesSpec
       - name: Upload test reports
-        if: success() || failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-report-macos-latest
@@ -120,6 +123,7 @@ jobs:
         batch: ["-n MATRIX[0]", "-n MATRIX[1]", "-n MATRIX[2]", "-n MATRIX[3]", "-n MATRIX[4]", "-n MATRIX[5]", "-n MATRIX[6]", "-n MATRIX[7]", "-l MATRIX"]
 
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout VerCors
         uses: actions/checkout@v7
@@ -141,9 +145,10 @@ jobs:
       - name: ls
         run: ls -lasFhR
       - name: Run scalatest
-        run: java -Xss128m -Xmx8G -cp out.jar:res/universal/deps:res/universal/res:. org.scalatest.tools.Runner -R out.jar -o -u report -w vct ${{matrix.batch}}
+        timeout-minutes: 30
+        run: java -Xss128m -Xmx6G -cp out.jar:res/universal/deps:res/universal/res:. org.scalatest.tools.Runner -R out.jar -o -u report -w vct ${{matrix.batch}}
       - name: Upload test reports
-        if: success() || failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: test-report-ubuntu-latest-${{ matrix.batch }}
