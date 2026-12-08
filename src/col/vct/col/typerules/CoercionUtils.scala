@@ -74,12 +74,19 @@ case object CoercionUtils {
       source: Type[G],
       target: Type[G],
   ): Option[Coercion[G]] = {
-    Some((source, target) match {
-      case (_: TNotAValue[_], _) => return None
-      case (_, _: TNotAValue[_]) => return None
+    if (source.isInstanceOf[TNotAValue[_]] || target.isInstanceOf[TNotAValue[_]])
+      None
+    else if (source == target)
+      Some(CoerceIdentity(source))
+    else
+      getNonIdentityCoercion(source, target)
+  }
 
-      case (source, target) if source == target =>
-        return Some(CoerceIdentity(source))
+  private def getNonIdentityCoercion[G](
+      source: Type[G],
+      target: Type[G],
+  ): Option[Coercion[G]] = {
+    Some((source, target) match {
       case (TNothing(), _) => CoerceNothingSomething(target)
       case (_, TAny()) => CoerceSomethingAny(source)
       case (TUnique(source, si), TUnique(target, ti)) =>
