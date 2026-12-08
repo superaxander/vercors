@@ -1,52 +1,86 @@
 package vct.test.integration.helper
 
-import java.util.concurrent.atomic.AtomicBoolean
+import org.scalatest.Assertions
+
+import java.nio.file.Paths
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 import scala.jdk.CollectionConverters._
 
-/** A last-resort deadline for verification tests, including unresponsive native solvers.
-  *
-  * ScalaTest's failAfter uses DoNotSignal by default and cannot stop a stuck test.
-  * A Java thread cannot safely terminate arbitrary verifier code either, so on expiry
-  * this watchdog terminates the test JVM. This fails the whole shard, rather than
-  * pretending the timed-out test passed or continuing with corrupted shared state.
-  */
+/** A deadline for verification tests, including unresponsive native solvers. */
 object HardTestTimeout {
   private val TimeoutExitCode = 124
+  private val SolverGraceMillis = 5000L
 
-  def apply[A](millis: Long, description: String)(body: => A): A = {
-    require(millis > 0)
-    val finished = new AtomicBoolean(false)
+  private[helper] def isSolverCommand(command: String): Boolean = {
+    val name = Paths.get(command).getFileName.toString.toLowerCase(java.util.Locale.ROOT)
+    Set("z3", "z3.exe", "cvc5", "cvc5.exe").contains(name)
+  }
+
+  // CI runs tests sequentially. With parallel tests, descendant solvers cannot be
+  // attributed reliably and a timeout may also interrupt another test's solver.
+  def apply[A](millis: Long, description: String)(body: => A): A =
+    run(millis, SolverGraceMillis, description, p =>
+      p.info().command().isPresent && isSolverCommand(p.info().command().get())
+    )(body)
+
+  // The matcher is injectable so recovery can be tested without a real solver.
+  private[helper] def run[A](millis: Long, graceMillis: Long, description: String,
+                            isSolver: ProcessHandle => Boolean)(body: => A): A = {
+    require(millis > 0 && graceMillis > 0)
+    val lock = new Object
+    val returned = new CountDownLatch(1)
+    var finished = false
+    var expired = false
     val testThread = Thread.currentThread()
     val watchdog = new Thread(() => {
       try {
         Thread.sleep(millis)
-        if (finished.compareAndSet(false, true)) {
+        val timedOut = lock.synchronized {
+          if (finished) false else { expired = true; true }
+        }
+        if (timedOut) {
+          System.err.println(s"HARD TEST TIMEOUT after ${millis}ms: $description")
+          System.err.println(s"Test thread: ${testThread.getName} (${testThread.getState})")
+          testThread.getStackTrace.foreach(frame => System.err.println(s"  at $frame"))
           try {
-            System.err.println(s"HARD TEST TIMEOUT after ${millis}ms: $description")
-            System.err.println(s"Test thread: ${testThread.getName} (${testThread.getState})")
-            testThread.getStackTrace.foreach(frame => System.err.println(s"  at $frame"))
-            val children = ProcessHandle.current().descendants().iterator().asScala.toVector
-            System.err.println(s"Terminating ${children.size} descendant processes before exiting the test JVM.")
-            children.reverseIterator.foreach(_.destroy())
-            Thread.sleep(500)
-            children.reverseIterator.filter(_.isAlive).foreach(_.destroyForcibly())
+            val solvers = ProcessHandle.current().descendants().iterator().asScala.filter(isSolver).toVector
+            System.err.println(s"Terminating ${solvers.size} solver processes; allowing ${graceMillis}ms for the test to return.")
+            solvers.foreach(_.destroyForcibly())
           } catch {
-            case e: Throwable =>
-              System.err.println(s"Timeout cleanup failed: $e")
-          } finally {
-            System.err.flush()
-            Runtime.getRuntime.halt(TimeoutExitCode)
+            case e: Throwable => System.err.println(s"Solver cleanup failed: $e")
+          }
+          if (!returned.await(graceMillis, TimeUnit.MILLISECONDS)) {
+            try {
+              val children = ProcessHandle.current().descendants().iterator().asScala.toVector
+              System.err.println(s"Test did not return; terminating ${children.size} descendant processes and the test JVM.")
+              children.reverseIterator.foreach(_.destroyForcibly())
+            } catch {
+              case e: Throwable => System.err.println(s"Timeout cleanup failed: $e")
+            } finally {
+              System.err.flush()
+              Runtime.getRuntime.halt(TimeoutExitCode)
+            }
           }
         }
       } catch {
-        case _: InterruptedException => () // Test finished before its deadline.
+        case _: InterruptedException => ()
       }
     }, "vercors-hard-test-timeout")
     watchdog.setDaemon(true)
     watchdog.start()
-    try body
-    finally {
-      if (finished.compareAndSet(false, true)) watchdog.interrupt()
+    var failure: Throwable = null
+    val result = try body catch {
+      case e: Throwable => failure = e; null.asInstanceOf[A]
+    } finally {
+      val cancel = lock.synchronized { finished = true; !expired }
+      returned.countDown()
+      if (cancel) watchdog.interrupt()
     }
+    if (lock.synchronized(expired)) {
+      val message = s"Test exceeded ${millis}ms deadline: $description"
+      if (failure != null) Assertions.fail(message, failure) else Assertions.fail(message)
+    }
+    if (failure != null) throw failure
+    result
   }
 }
