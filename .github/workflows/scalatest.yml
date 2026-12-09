@@ -146,7 +146,7 @@ jobs:
         run: ls -lasFhR
       - name: Run scalatest
         timeout-minutes: 30
-        run: java -Xss128m -Xmx6G -cp out.jar:res/universal/deps:res/universal/res:. org.scalatest.tools.Runner -R out.jar -o -u report -w vct ${{matrix.batch}}
+        run: java -Xss128m -Xmx8G -cp out.jar:res/universal/deps:res/universal/res:. org.scalatest.tools.Runner -R out.jar -o -u report -w vct ${{matrix.batch}}
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v7
