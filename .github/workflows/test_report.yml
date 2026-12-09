@@ -36,3 +36,9 @@ jobs:
         name: TestReport                 # Name of the check run which will be created
         path: 'reports/**/TEST-*.xml'    # Path to test results
         reporter: java-junit
+        # dorny/test-reporter >= v2 writes an Actions job summary by default instead of
+        # creating a check run, and a job summary is only attached to the job that produced
+        # it. Then no "TestReport" check is ever reported for the commit, so the check that
+        # branch protection expects stays pending forever. Keep the check-run behaviour.
+        # https://github.com/dorny/test-reporter/issues/750
+        use-actions-summary: 'false'
