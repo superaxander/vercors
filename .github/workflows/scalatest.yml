@@ -149,3 +149,45 @@ jobs:
           name: test-report-ubuntu-latest-${{ matrix.batch }}
           path: 'report/**/TEST-*.xml'
 
+  # The test report runs as part of this workflow rather than in a separate
+  # workflow_run workflow: dorny/test-reporter >= v2 publishes an Actions job
+  # summary instead of a check run, and a summary must come from the job that
+  # produced the results. That also means no `checks: write` permission is
+  # needed for code from pull requests. Keep the job name `TestReport` so the
+  # required status check keeps its name; the check is now this job's own
+  # result (red when a test failed) rather than a separate check run.
+  TestReport:
+    name: TestReport
+    needs: [Compile, ScalaTestWindowsBasic, ScalaTestMacOsBasic, ScalaTest]
+    # Run after failures too, but not when the tests did not run at all
+    # (Compile is skipped for same-repository pull requests; the push run reports).
+    if: ${{ !cancelled() && needs.Compile.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout VerCors
+        uses: actions/checkout@v7
+
+      # One artifact per test job. Do not use merge-multiple: every shard runs
+      # ScalaTest against the same jar, so shards emit identically named
+      # TEST-<suite>.xml files that would overwrite each other. With `pattern`
+      # the artifacts are extracted into one directory per artifact, which the
+      # reporter path below still picks up with `**`.
+      - name: Download test reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: 'test-report-*'
+          path: reports
+        continue-on-error: true
+
+      - name: Test Report
+        uses: dorny/test-reporter@v3
+        with:
+          name: TestReport
+          path: 'reports/**/TEST-*.xml'
+          reporter: java-junit
+          # The summary is one long markdown table, so list failures only;
+          # the per-file table still shows pass/fail/skip counts for every job.
+          list-suites: 'failed'
+          list-tests: 'failed'
+
